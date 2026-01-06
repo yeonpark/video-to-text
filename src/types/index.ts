@@ -33,3 +33,14 @@ export interface ExportData {
   language: string;
   createdAt: string;
 }
+
+// Multi-upload types
+export type UploadStatus = 'pending' | 'uploading' | 'completed' | 'error';
+
+export interface UploadItem {
+  id: string;
+  file: File;
+  status: UploadStatus;
+  error?: string;
+  transcript?: Transcript;
+}

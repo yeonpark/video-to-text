@@ -1,95 +1,122 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useCallback, useRef } from "react";
+import { UploadItem, UploadStatus } from "@/types";
 
 interface VideoUploaderProps {
-  onUploadStart: () => void;
-  onUploadComplete: (data: {
-    text: string;
-    words: { text: string; start: number; end: number }[];
-    language: string;
-    keywords: { word: string; count: number }[];
-    filename: string;
-  }) => void;
-  onError: (error: string) => void;
-  isLoading: boolean;
+  onFilesSelected: (files: File[]) => void;
+  uploadItems: UploadItem[];
+  onRemoveFile: (id: string) => void;
+  onStartUpload: () => void;
+  onClearCompleted: () => void;
+  hasActiveUploads: boolean;
 }
 
 const ACCEPTED_FORMATS =
   ".mp4,.mov,.avi,.mkv,.webm,.m4v,.flv,.wmv,.mp3,.wav,.m4a";
 
+// Status icon component
+function StatusIcon({ status }: { status: UploadStatus }) {
+  switch (status) {
+    case "pending":
+      return (
+        <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24">
+          <path
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+          />
+        </svg>
+      );
+    case "uploading":
+      return (
+        <svg
+          className="animate-spin w-5 h-5 text-blue-600"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle
+            className="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            strokeWidth="4"
+          />
+          <path
+            className="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+          />
+        </svg>
+      );
+    case "completed":
+      return (
+        <svg className="w-5 h-5 text-green-600" fill="none" viewBox="0 0 24 24">
+          <path
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M5 13l4 4L19 7"
+          />
+        </svg>
+      );
+    case "error":
+      return (
+        <svg className="w-5 h-5 text-red-600" fill="none" viewBox="0 0 24 24">
+          <path
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M6 18L18 6M6 6l12 12"
+          />
+        </svg>
+      );
+  }
+}
+
 export default function VideoUploader({
-  onUploadStart,
-  onUploadComplete,
-  onError,
-  isLoading,
+  onFilesSelected,
+  uploadItems,
+  onRemoveFile,
+  onStartUpload,
+  onClearCompleted,
+  hasActiveUploads,
 }: VideoUploaderProps) {
-  const [isDragging, setIsDragging] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(true);
   }, []);
 
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-  }, []);
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) {
-      setSelectedFile(file);
-    }
-  }, []);
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length > 0) {
+        onFilesSelected(files);
+      }
+    },
+    [onFilesSelected]
+  );
 
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        setSelectedFile(file);
+      const files = e.target.files ? Array.from(e.target.files) : [];
+      if (files.length > 0) {
+        onFilesSelected(files);
       }
-    },
-    []
-  );
-
-  const handleUpload = async () => {
-    if (!selectedFile) return;
-
-    onUploadStart();
-
-    const formData = new FormData();
-    formData.append("file", selectedFile);
-
-    try {
-      const response = await fetch("/api/transcribe", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        onError(data.error || "Transcription failed");
-        return;
-      }
-
-      onUploadComplete({
-        ...data,
-        filename: selectedFile.name,
-      });
-      setSelectedFile(null);
+      // Reset input to allow re-selecting same files
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
-    } catch {
-      onError("Failed to connect to server");
-    }
-  };
+    },
+    [onFilesSelected]
+  );
 
   const formatFileSize = (bytes: number): string => {
     if (bytes < 1024 * 1024) {
@@ -101,22 +128,26 @@ export default function VideoUploader({
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   };
 
+  const pendingCount = uploadItems.filter((i) => i.status === "pending").length;
+  const uploadingCount = uploadItems.filter(
+    (i) => i.status === "uploading"
+  ).length;
+  const completedCount = uploadItems.filter(
+    (i) => i.status === "completed"
+  ).length;
+  const errorCount = uploadItems.filter((i) => i.status === "error").length;
+
   return (
     <div className="w-full">
       <div
         onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onClick={() => fileInputRef.current?.click()}
         className={`
           border-2 border-dashed rounded-lg p-8 text-center cursor-pointer
           transition-colors duration-200
-          ${
-            isDragging
-              ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20"
-              : "border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500"
-          }
-          ${isLoading ? "pointer-events-none opacity-50" : ""}
+          border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500
+          ${hasActiveUploads ? "pointer-events-none opacity-50" : ""}
         `}
       >
         <input
@@ -125,7 +156,8 @@ export default function VideoUploader({
           accept={ACCEPTED_FORMATS}
           onChange={handleFileSelect}
           className="hidden"
-          disabled={isLoading}
+          disabled={hasActiveUploads}
+          multiple
         />
 
         <div className="flex flex-col items-center gap-3">
@@ -145,69 +177,115 @@ export default function VideoUploader({
 
           <div>
             <p className="text-lg font-medium text-gray-700 dark:text-gray-200">
-              {isDragging ? "Drop your video here" : "Drag & drop video file"}
+              Drag & drop video files
             </p>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              or click to browse
+              or click to browse (multiple files supported)
             </p>
           </div>
 
           <p className="text-xs text-gray-400">
-            Supports MP4, MOV, AVI, MKV, WebM, and more (max 3GB)
+            Supports MP4, MOV, AVI, MKV, WebM, and more (max 3GB each)
           </p>
         </div>
       </div>
 
-      {selectedFile && (
-        <div className="mt-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <svg
-                className="w-8 h-8 text-blue-500"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
-                />
-              </svg>
-              <div>
-                <p className="font-medium text-gray-800 dark:text-gray-200">
-                  {selectedFile.name}
-                </p>
-                <p className="text-sm text-gray-500">
-                  {formatFileSize(selectedFile.size)}
-                </p>
-              </div>
+      {/* Upload Queue */}
+      {uploadItems.length > 0 && (
+        <div className="mt-4 space-y-3">
+          {/* Summary Bar */}
+          <div className="p-3 bg-gray-100 dark:bg-gray-700 rounded-lg flex items-center justify-between">
+            <div className="flex gap-4 text-sm">
+              {pendingCount > 0 && (
+                <span className="text-gray-600 dark:text-gray-300">
+                  {pendingCount} pending
+                </span>
+              )}
+              {uploadingCount > 0 && (
+                <span className="text-blue-600 dark:text-blue-400">
+                  {uploadingCount} processing
+                </span>
+              )}
+              {completedCount > 0 && (
+                <span className="text-green-600 dark:text-green-400">
+                  {completedCount} completed
+                </span>
+              )}
+              {errorCount > 0 && (
+                <span className="text-red-600 dark:text-red-400">
+                  {errorCount} failed
+                </span>
+              )}
             </div>
-
-            <div className="flex gap-2">
+            {(completedCount > 0 || errorCount > 0) && (
               <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedFile(null);
-                }}
-                disabled={isLoading}
-                className="px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 rounded transition-colors"
+                onClick={onClearCompleted}
+                className="text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
               >
-                Cancel
+                Clear completed
               </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleUpload();
-                }}
-                disabled={isLoading}
-                className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {isLoading ? "Transcribing..." : "Transcribe"}
-              </button>
-            </div>
+            )}
           </div>
+
+          {/* File List */}
+          <div className="space-y-2">
+            {uploadItems.map((item) => (
+              <div
+                key={item.id}
+                className="p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="flex-shrink-0">
+                      <StatusIcon status={item.status} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-medium text-gray-800 dark:text-gray-200 truncate">
+                        {item.file.name}
+                      </p>
+                      <p className="text-sm text-gray-500">
+                        {formatFileSize(item.file.size)}
+                        {item.status === "error" && item.error && (
+                          <span className="text-red-500 ml-2">
+                            - {item.error}
+                          </span>
+                        )}
+                        {item.status === "uploading" && (
+                          <span className="text-blue-500 ml-2">
+                            Transcribing...
+                          </span>
+                        )}
+                        {item.status === "completed" && (
+                          <span className="text-green-500 ml-2">Done</span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {item.status === "pending" && (
+                    <button
+                      onClick={() => onRemoveFile(item.id)}
+                      className="px-2 py-1 text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Start Upload Button */}
+          {pendingCount > 0 && (
+            <button
+              onClick={onStartUpload}
+              disabled={hasActiveUploads}
+              className="w-full px-4 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
+            >
+              {hasActiveUploads
+                ? `Transcribing ${uploadingCount} file(s)...`
+                : `Transcribe ${pendingCount} file(s)`}
+            </button>
+          )}
         </div>
       )}
     </div>

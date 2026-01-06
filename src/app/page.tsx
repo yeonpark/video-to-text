@@ -1,45 +1,109 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import VideoUploader from "@/components/VideoUploader";
 import TranscriptViewer from "@/components/TranscriptViewer";
-import { Transcript } from "@/types";
+import ExportAllButtons from "@/components/ExportAllButtons";
+import { Transcript, UploadItem, UploadStatus } from "@/types";
+
+const MAX_CONCURRENT_UPLOADS = 10;
 
 export default function Home() {
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const handleUploadStart = () => {
-    setIsLoading(true);
-    setError(null);
-  };
+  // Derived state
+  const hasActiveUploads = uploadQueue.some((item) => item.status === "uploading");
 
-  const handleUploadComplete = (data: {
-    text: string;
-    words: { text: string; start: number; end: number }[];
-    language: string;
-    keywords: { word: string; count: number }[];
-    filename: string;
-  }) => {
-    const newTranscript: Transcript = {
+  // Add files to the queue
+  const handleFilesSelected = useCallback((files: File[]) => {
+    const newItems: UploadItem[] = files.map((file) => ({
       id: crypto.randomUUID(),
-      filename: data.filename,
-      text: data.text,
-      words: data.words,
-      language: data.language,
-      keywords: data.keywords,
-      createdAt: new Date().toLocaleString(),
-    };
+      file,
+      status: "pending" as UploadStatus,
+    }));
+    setUploadQueue((prev) => [...prev, ...newItems]);
+    setError(null);
+  }, []);
 
-    setTranscripts((prev) => [newTranscript, ...prev]);
-    setIsLoading(false);
+  // Remove a file from queue (before upload starts)
+  const handleRemoveFile = useCallback((id: string) => {
+    setUploadQueue((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  // Update a specific upload item's status
+  const updateUploadItem = useCallback((id: string, updates: Partial<UploadItem>) => {
+    setUploadQueue((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
+    );
+  }, []);
+
+  // Transcribe a single file (returns promise)
+  const transcribeFile = async (uploadItem: UploadItem): Promise<void> => {
+    updateUploadItem(uploadItem.id, { status: "uploading" });
+
+    const formData = new FormData();
+    formData.append("file", uploadItem.file);
+
+    try {
+      const response = await fetch("/api/transcribe", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        updateUploadItem(uploadItem.id, {
+          status: "error",
+          error: data.error || "Transcription failed",
+        });
+        return;
+      }
+
+      const newTranscript: Transcript = {
+        id: uploadItem.id,
+        filename: uploadItem.file.name,
+        text: data.text,
+        words: data.words,
+        language: data.language,
+        keywords: data.keywords,
+        createdAt: new Date().toLocaleString(),
+      };
+
+      updateUploadItem(uploadItem.id, {
+        status: "completed",
+        transcript: newTranscript,
+      });
+      setTranscripts((prev) => [newTranscript, ...prev]);
+    } catch {
+      updateUploadItem(uploadItem.id, {
+        status: "error",
+        error: "Failed to connect to server",
+      });
+    }
   };
 
-  const handleError = (errorMessage: string) => {
-    setError(errorMessage);
-    setIsLoading(false);
-  };
+  // Start all pending uploads in parallel (with concurrency limit)
+  const handleStartUpload = useCallback(async () => {
+    const pendingItems = uploadQueue.filter((item) => item.status === "pending");
+
+    if (pendingItems.length === 0) return;
+
+    // Process in batches for concurrency control
+    for (let i = 0; i < pendingItems.length; i += MAX_CONCURRENT_UPLOADS) {
+      const batch = pendingItems.slice(i, i + MAX_CONCURRENT_UPLOADS);
+      await Promise.allSettled(batch.map((item) => transcribeFile(item)));
+    }
+  }, [uploadQueue]);
+
+  // Clear completed/error items from queue
+  const handleClearCompleted = useCallback(() => {
+    setUploadQueue((prev) =>
+      prev.filter((item) => item.status === "pending" || item.status === "uploading")
+    );
+  }, []);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
@@ -49,46 +113,19 @@ export default function Home() {
             Video to Text
           </h1>
           <p className="text-gray-600 dark:text-gray-400">
-            Upload a video file to transcribe it using AI
+            Upload video files to transcribe them using AI
           </p>
         </header>
 
         <div className="mb-8">
           <VideoUploader
-            onUploadStart={handleUploadStart}
-            onUploadComplete={handleUploadComplete}
-            onError={handleError}
-            isLoading={isLoading}
+            onFilesSelected={handleFilesSelected}
+            uploadItems={uploadQueue}
+            onRemoveFile={handleRemoveFile}
+            onStartUpload={handleStartUpload}
+            onClearCompleted={handleClearCompleted}
+            hasActiveUploads={hasActiveUploads}
           />
-
-          {isLoading && (
-            <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-              <div className="flex items-center gap-3">
-                <svg
-                  className="animate-spin h-5 w-5 text-blue-600"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  />
-                </svg>
-                <span className="text-blue-700 dark:text-blue-300">
-                  Transcribing video... This may take a few minutes for longer videos.
-                </span>
-              </div>
-            </div>
-          )}
 
           {error && (
             <div className="mt-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
@@ -99,9 +136,12 @@ export default function Home() {
 
         {transcripts.length > 0 && (
           <div className="space-y-6">
-            <h2 className="text-xl font-semibold text-gray-800 dark:text-white">
-              Transcripts ({transcripts.length})
-            </h2>
+            <div className="flex items-center justify-between flex-wrap gap-4">
+              <h2 className="text-xl font-semibold text-gray-800 dark:text-white">
+                Transcripts ({transcripts.length})
+              </h2>
+              <ExportAllButtons transcripts={transcripts} />
+            </div>
             {transcripts.map((transcript) => (
               <TranscriptViewer key={transcript.id} transcript={transcript} />
             ))}

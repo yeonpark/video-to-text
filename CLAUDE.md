@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Video-to-text transcription app using Next.js and ElevenLabs Speech-to-Text API. Supports video file uploads, keyword extraction, and export to CSV/MD formats.
+Video-to-text transcription app using Next.js and ElevenLabs Speech-to-Text API. Supports multiple video file uploads with parallel transcription, keyword extraction, and export to CSV/MD formats (single or bulk).
 
 ## Build & Run Commands
 
@@ -27,27 +27,45 @@ ELEVENLABS_API_KEY=your_api_key_here
 ```
 src/
 ├── app/
-│   ├── api/transcribe/route.ts   # ElevenLabs API integration
-│   ├── page.tsx                  # Main page (client component)
+│   ├── api/transcribe/route.ts   # ElevenLabs API integration (single file)
+│   ├── page.tsx                  # Main page: upload queue state, parallel transcription
 │   └── layout.tsx                # Root layout
 ├── components/
-│   ├── VideoUploader.tsx         # Drag-drop upload with progress
+│   ├── VideoUploader.tsx         # Multi-file drag-drop, upload queue UI
 │   ├── TranscriptViewer.tsx      # Display transcript + keywords
-│   └── ExportButtons.tsx         # CSV/MD export
+│   ├── ExportButtons.tsx         # Single transcript CSV/MD export
+│   └── ExportAllButtons.tsx      # Bulk export all transcripts
 ├── lib/
 │   ├── elevenlabs.ts             # ElevenLabs client (unused, logic in route)
 │   ├── keywords.ts               # Frequency-based keyword extraction
-│   └── export.ts                 # CSV/MD generation utilities
+│   └── export.ts                 # CSV/MD generation (single + bulk)
 └── types/
-    └── index.ts                  # TypeScript interfaces
+    └── index.ts                  # TypeScript interfaces (Transcript, UploadItem, etc.)
 ```
 
 ## Key Patterns
 
-- **API Route**: `/api/transcribe` handles file upload, calls ElevenLabs API, extracts keywords
+- **Multi-file Upload**: VideoUploader accepts multiple files, displays queue with per-file status
+- **Parallel Transcription**: page.tsx manages upload queue, fires API calls in parallel (max 3 concurrent)
+- **Upload Queue State**: `UploadItem[]` with status: pending | uploading | completed | error
+- **API Route**: `/api/transcribe` handles single file upload, calls ElevenLabs API, extracts keywords
 - **Client-side state**: Transcripts stored in React state (no database)
-- **Export**: Client-side file generation and download
-- **Video formats**: mp4, mov, avi, mkv, webm, m4v, flv, wmv (max 3GB)
+- **Export**: Single transcript export + bulk "Export All" for multiple transcripts
+- **Video formats**: mp4, mov, avi, mkv, webm, m4v, flv, wmv (max 3GB each)
+
+## Types
+
+```typescript
+type UploadStatus = 'pending' | 'uploading' | 'completed' | 'error';
+
+interface UploadItem {
+  id: string;
+  file: File;
+  status: UploadStatus;
+  error?: string;
+  transcript?: Transcript;
+}
+```
 
 ## Future Considerations
 
